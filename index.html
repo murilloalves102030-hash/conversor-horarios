@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Conversor de Fusos - Hora do Brasil</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;max-width:980px;margin:24px auto;padding:0 16px;color:#0f172a}
+    h1{font-size:1.5rem;margin-bottom:8px}
+    .card{background:#fff;border:1px solid #e6edf3;padding:16px;border-radius:8px;box-shadow:0 6px 18px rgba(15,23,42,0.04)}
+    .grid{display:grid;grid-template-columns:1fr 320px;gap:16px}
+    label{display:block;margin-top:8px;font-size:0.9rem}
+    input,select,button{width:100%;padding:8px;margin-top:6px;border-radius:6px;border:1px solid #cbd5e1}
+    .countries{height:320px;overflow:auto;padding:8px;border:1px solid #e2e8f0;border-radius:6px;background:#fbfdff}
+    table{width:100%;border-collapse:collapse;margin-top:12px}
+    th,td{padding:8px;border-bottom:1px solid #eef2f6;text-align:left}
+    .actions{display:flex;gap:8px;margin-top:12px}
+    .small{font-size:0.85rem;color:#475569}
+    .flag{font-size:1.2rem;margin-right:8px}
+    @media(max-width:880px){.grid{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Conversor de Horários — a partir da hora brasileira</h1>
+    <p class="small">Informe a data e hora no horário do Brasil (assumido <strong>America/Sao_Paulo</strong>), selecione os países e clique em <em>Converter</em>.</p>
+
+    <div class="grid">
+      <div>
+        <label>Data (Brasil)</label>
+        <input type="date" id="date" />
+        <label>Hora (Brasil)</label>
+        <input type="time" id="time" step="60" />
+
+        <label style="margin-top:12px">Fuso base</label>
+        <select id="baseTz">
+          <option value="America/Sao_Paulo" selected>America/Sao_Paulo — Brasil (Horário de Brasília)</option>
+          <option value="America/Cuiaba">America/Cuiaba — Brasil (Centro)</option>
+          <option value="America/Manaus">America/Manaus — Brasil (Norte)</option>
+          <option value="America/Noronha">America/Noronha — Brasil (Fernando de Noronha)</option>
+        </select>
+
+        <div class="actions">
+          <button id="convert">Converter</button>
+          <button id="now">Preencher com agora (BR)</button>
+        </div>
+
+        <p class="small">Dica: a conversão usa a API <code>Intl</code> do navegador e leva em conta mudanças de horário de verão quando necessário.</p>
+      </div>
+
+      <div>
+        <label>Selecione países / fusos importantes</label>
+        <div class="countries" id="countriesList"></div>
+      </div>
+    </div>
+
+    <div id="resultArea"></div>
+  </div>
+
+  <script>
+    // Lista curta de países/fusos principais (nome, IANA timezone, emoji)
+    const ZONES = [
+      {name:'Estados Unidos — Nova Iorque (EUA, Leste)', tz:'America/New_York', flag:'🇺🇸'},
+      {name:'Estados Unidos — Los Angeles (EUA, Pacífico)', tz:'America/Los_Angeles', flag:'🇺🇸'},
+      {name:'Reino Unido — Londres', tz:'Europe/London', flag:'🇬🇧'},
+      {name:'Portugal — Lisboa', tz:'Europe/Lisbon', flag:'🇵🇹'},
+      {name:'Espanha — Madrid', tz:'Europe/Madrid', flag:'🇪🇸'},
+      {name:'França — Paris', tz:'Europe/Paris', flag:'🇫🇷'},
+      {name:'Alemanha — Berlim', tz:'Europe/Berlin', flag:'🇩🇪'},
+      {name:'Rússia — Moscou', tz:'Europe/Moscow', flag:'🇷🇺'},
+      {name:'África do Sul — Joanesburgo', tz:'Africa/Johannesburg', flag:'🇿🇦'},
+      {name:'Índia — Chennai/Índia (IST)', tz:'Asia/Kolkata', flag:'🇮🇳'},
+      {name:'China — Xangai', tz:'Asia/Shanghai', flag:'🇨🇳'},
+      {name:'Japão — Tóquio', tz:'Asia/Tokyo', flag:'🇯🇵'},
+      {name:'Coreia do Sul — Seul', tz:'Asia/Seoul', flag:'🇰🇷'},
+      {name:'Austrália — Sydney', tz:'Australia/Sydney', flag:'🇦🇺'},
+      {name:'Canadá — Toronto', tz:'America/Toronto', flag:'🇨🇦'},
+      {name:'México — Cidade do México', tz:'America/Mexico_City', flag:'🇲🇽'},
+      {name:'Chile — Santiago', tz:'America/Santiago', flag:'🇨🇱'},
+      {name:'Argentina — Buenos Aires', tz:'America/Argentina/Buenos_Aires', flag:'🇦🇷'},
+      {name:'Uruguai — Montevidéu', tz:'America/Montevideo', flag:'🇺🇾'},
+      {name:'Arábia Saudita — Riad', tz:'Asia/Riyadh', flag:'🇸🇦'}
+    ];
+
+    const countriesList = document.getElementById('countriesList');
+    ZONES.forEach((z,i)=>{
+      const id = 'c'+i;
+      const div = document.createElement('div');
+      div.innerHTML = `<label style="display:flex;align-items:center;margin-bottom:6px"><input type=checkbox id="${id}" data-tz="${z.tz}" checked style="margin-right:8px"> <span class="flag">${z.flag}</span> <strong style="margin-left:6px">${z.name}</strong></label>`;
+      countriesList.appendChild(div);
+    });
+
+    const dateInput = document.getElementById('date');
+    const timeInput = document.getElementById('time');
+    const convertBtn = document.getElementById('convert');
+    const nowBtn = document.getElementById('now');
+    const resultArea = document.getElementById('resultArea');
+    const baseTzSel = document.getElementById('baseTz');
+
+    // Preencher com data/hora atual do navegador como sugestão
+    function fillNowInBaseTz(){
+      const tz = baseTzSel.value;
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat('sv-SE',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(now);
+      const map = {};
+      parts.forEach(p=>{ if(p.type!=='literal') map[p.type]=p.value; });
+      dateInput.value = `${map.year}-${map.month}-${map.day}`;
+      timeInput.value = `${map.hour}:${map.minute}`;
+    }
+    nowBtn.addEventListener('click',fillNowInBaseTz);
+
+    // função que obtém o deslocamento (minutos) entre UTC e um timezone para um dado instante
+    function getOffsetMinutes(date, timeZone){
+      const dtf = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        hour12:false,
+        year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'
+      });
+      const parts = dtf.formatToParts(date).filter(p=>p.type!=='literal');
+      const map = {};
+      parts.forEach(p=>map[p.type]=p.value);
+      const asUTC = Date.UTC(map.year, map.month-1, map.day, map.hour, map.minute, map.second);
+      return (asUTC - date.getTime())/60000; // minutos
+    }
+
+    // converte horário local (componentes) no timezone base para epoch ms
+    function epochFromWallTime(year,month,day,hour,minute, timeZone){
+      // cria um instante UTC com os mesmos componentes (tentativa)
+      const tentativeUtc = Date.UTC(year, month-1, day, hour, minute, 0);
+      // obtém offset do timezone naquele instante
+      const offsetMinutes = getOffsetMinutes(new Date(tentativeUtc), timeZone);
+      // o epoch real será o UTC dos componentes - offset
+      const epoch = tentativeUtc - (offsetMinutes * 60000);
+      return epoch;
+    }
+
+    function formatInZone(dateObj, timeZone){
+      const fmt = new Intl.DateTimeFormat('pt-BR',{
+        timeZone,
+        hour12:false,
+        year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'
+      });
+      return fmt.format(dateObj);
+    }
+
+    convertBtn.addEventListener('click',()=>{
+      resultArea.innerHTML = '';
+      const date = dateInput.value;
+      const time = timeInput.value;
+      const baseTz = baseTzSel.value;
+      if(!date || !time){
+        alert('Preencha data e hora (do Brasil) antes de converter.');
+        return;
+      }
+      const [y,m,d] = date.split('-').map(Number);
+      const [hh,mm] = time.split(':').map(Number);
+      const epoch = epochFromWallTime(y,m,d,hh,mm, baseTz);
+      const baseDate = new Date(epoch);
+
+      const checkedZones = [];
+      ZONES.forEach((z,i)=>{ const el = document.getElementById('c'+i); if(el.checked) checkedZones.push(z); });
+
+      let html = '<h3>Resultados</h3>';
+      html += `<p class="small">Hora base (${baseTz}): <strong>${formatInZone(baseDate, baseTz)}</strong></p>`;
+      html += '<table><thead><tr><th>Pais / Fuso</th><th>Hora local</th><th>Copiar</th></tr></thead><tbody>';
+      checkedZones.forEach(z=>{
+        const formatted = formatInZone(baseDate, z.tz);
+        html += `<tr><td><span class="flag">${z.flag}</span> ${z.name}</td><td><code>${formatted}</code></td><td><button data-text="${formatted}" class="copyBtn">Copiar</button></td></tr>`;
+      });
+      html += '</tbody></table>';
+
+      resultArea.innerHTML = html;
+
+      document.querySelectorAll('.copyBtn').forEach(btn=>{
+        btn.addEventListener('click', (e)=>{
+          const txt = e.currentTarget.getAttribute('data-text');
+          navigator.clipboard.writeText(txt).then(()=>{
+            e.currentTarget.textContent = 'Copiado!';
+            setTimeout(()=>e.currentTarget.textContent='Copiar',1200);
+          }).catch(()=>alert('Não foi possível copiar'));
+        });
+      });
+    });
+
+    // preenche com agora ao abrir
+    fillNowInBaseTz();
+  </script>
+</body>
+</html>
